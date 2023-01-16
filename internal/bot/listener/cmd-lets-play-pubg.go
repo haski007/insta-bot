@@ -10,7 +10,7 @@ import (
 	tgbotapi "github.com/go-telegram-bot-api/telegram-bot-api/v5"
 )
 
-func (rcv *InstaBotService) cmdLetsPlayHandler(update tgbotapi.Update) {
+func (rcv *InstaBotService) cmdLetsPlayPUBGHandler(update tgbotapi.Update) {
 	chatID := update.Message.Chat.ID
 
 	args := strings.Fields(update.Message.CommandArguments())
@@ -24,26 +24,26 @@ func (rcv *InstaBotService) cmdLetsPlayHandler(update tgbotapi.Update) {
 	}
 
 	// ---> Check if chat is registered not to spam in usual chats
-	chatRegistered, err := rcv.storage.ChatExists(CSGOContext, chatID)
+	chatRegistered, err := rcv.storage.ChatExists(PUBGContext, chatID)
 	if err != nil {
 		rcv.SendError(chatID, ErrInternalServerError)
-		rcv.log.WithError(err).Error("[cmdLetsPlayHandler] get chat exists")
+		rcv.log.WithError(err).Error("[cmdLetsPlayPUBGHandler] get chat exists")
 		return
 	}
 	if !chatRegistered {
-		rcv.SendError(chatID, ErrNoCSGOPlayers)
+		rcv.SendError(chatID, ErrNoPUBGPlayers)
 		return
 	}
 
-	members, err := rcv.storage.GetChatMembers(CSGOContext, chatID)
+	members, err := rcv.storage.GetChatMembers(PUBGContext, chatID)
 	if err != nil {
 		rcv.SendError(chatID, ErrInternalServerError)
-		rcv.log.WithError(err).Error("[cmdLetsPlayHandler] get chat members")
+		rcv.log.WithError(err).Error("[cmdLetsPlayPUBGHandler] get chat members")
 		return
 	}
 
 	if len(members) == 0 {
-		rcv.SendError(chatID, ErrNoCSGOPlayers)
+		rcv.SendError(chatID, ErrNoPUBGPlayers)
 		return
 	}
 
@@ -56,14 +56,14 @@ func (rcv *InstaBotService) cmdLetsPlayHandler(update tgbotapi.Update) {
 
 	if timeToPlay != "" {
 		voteCaption = fmt.Sprintf("%s CS GO в %s?", voteCaption, timeToPlay)
-		message += fmt.Sprintf("\nХто буде в коунтер стріке в %s? Галасуєм!", timeToPlay)
+		message += fmt.Sprintf("\nХто буде в PUBG в %s? Галасуєм!", timeToPlay)
 	} else {
-		message += "\nХто буде в коунтер стріке? Галасуєм!"
+		message += "\nХто буде в PUBG? Галасуєм!"
 	}
 	message = strings.ReplaceAll(message, "_", "\\_")
 
 	if err := rcv.SendMessageWithoutMarkdown(chatID, message); err != nil {
-		logrus.WithError(err).Println("[cmdLetsPlayHandler] send message to chat")
+		logrus.WithError(err).Println("[cmdLetsPlayPUBGHandler] send message to chat")
 	}
 
 	options := []string{
@@ -72,6 +72,6 @@ func (rcv *InstaBotService) cmdLetsPlayHandler(update tgbotapi.Update) {
 	}
 
 	if err := rcv.CreatePoll(chatID, voteCaption, false, options...); err != nil {
-		logrus.WithError(err).Println("[cmdLetsPlayHandler] create poll to chat")
+		logrus.WithError(err).Println("[cmdLetsPlayPUBGHandler] create poll to chat")
 	}
 }
