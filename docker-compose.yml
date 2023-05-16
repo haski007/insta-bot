@@ -1,19 +1,15 @@
 version: "3"
 services:
-  bot:
-    image: insta-bot
-    build:
-      context: .
-      dockerfile: docker/bot.Dockerfile
-    restart: on-failure
-    environment:
-      - LOG_LEVEL=DEBUG
-    ports:
-      - 8010:8010
-    depends_on:
-      - redis
-
   redis:
     image: redis:alpine
+    command: redis-server --requirepass ***REMOVED***
+    environment:
+      - REDIS_REPLICATION_MODE=master
+      - REDIS_PASSWORD=***REMOVED***
     ports:
       - "6379:6379"
+    volumes:
+      - redis-data:/data
+
+volumes:
+  redis-data:
