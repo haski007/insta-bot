@@ -174,13 +174,7 @@ func (rcv *InstaBotService) StartPool() error {
 		if update.Message != nil && !update.Message.IsCommand() {
 			switch {
 			case strings.Contains(update.Message.Text, "instagram.com"):
-				loaderEnabled, err := rcv.storage.IsChatLoaderEnabled(update.Message.Chat.ID)
-				if err != nil {
-					rcv.log.WithError(err).Error("IsChatLoaderEnabled")
-				}
-				if !loaderEnabled {
-					metrics.IncRoute("instagram_disabled")
-					rcv.log.Infof("Ignore instagram url: %s due to loader disabled", update.Message.Text)
+				if !rcv.loaderEnabled(update, "instagram") {
 					break
 				}
 				igURL := exprFindURL.FindString(update.Message.Text)
@@ -193,33 +187,30 @@ func (rcv *InstaBotService) StartPool() error {
 					metrics.IncRoute("instagram_unsupported")
 					rcv.log.Infof("Ignore unsupported instagram url: %s", igURL)
 				}
-			case strings.Contains(update.Message.Text, publisher.TwitterBaseUrl), strings.Contains(update.Message.Text, publisher.TwitterOLDBaseUrl):
-				metrics.IncRoute("twitter_ignored")
-				rcv.log.Infof("Ignore twitter: %s", update.Message.Text)
+			case isTwitterStatusURL(update.Message.Text):
+				if rcv.loaderEnabled(update, "twitter") {
+					rcv.goMessage("twitter", update, rcv.msgTwitterTrigger)
+				}
+
+			case isThreadsURL(update.Message.Text):
+				if rcv.loaderEnabled(update, "threads") {
+					rcv.goMessage("threads", update, rcv.msgThreadsTrigger)
+				}
+
+			case isFacebookVideoURL(update.Message.Text):
+				if rcv.loaderEnabled(update, "facebook") {
+					rcv.goMessage("facebook", update, rcv.msgFacebookTrigger)
+				}
 
 			case isTikTokURL(update.Message.Text):
-				loaderEnabled, err := rcv.storage.IsChatLoaderEnabled(update.Message.Chat.ID)
-				if err != nil {
-					rcv.log.WithError(err).Error("IsChatLoaderEnabled")
+				if rcv.loaderEnabled(update, "tiktok") {
+					rcv.goMessage("tiktok", update, rcv.msgTikTokTrigger)
 				}
-				if !loaderEnabled {
-					metrics.IncRoute("tiktok_disabled")
-					rcv.log.Infof("Ignore tiktok url: %s due to loader disabled", update.Message.Text)
-					break
-				}
-				rcv.goMessage("tiktok", update, rcv.msgTikTokTrigger)
 
 			case isYouTubeShortsURL(update.Message.Text):
-				loaderEnabled, err := rcv.storage.IsChatLoaderEnabled(update.Message.Chat.ID)
-				if err != nil {
-					rcv.log.WithError(err).Error("IsChatLoaderEnabled")
+				if rcv.loaderEnabled(update, "youtube_shorts") {
+					rcv.goMessage("youtube_shorts", update, rcv.msgYoutubeShortsTrigger)
 				}
-				if !loaderEnabled {
-					metrics.IncRoute("youtube_shorts_disabled")
-					rcv.log.Infof("Ignore youtube shorts url: %s due to loader disabled", update.Message.Text)
-					break
-				}
-				rcv.goMessage("youtube_shorts", update, rcv.msgYoutubeShortsTrigger)
 
 			case strings.Contains(update.Message.Text, publisher.YoutubeVideoBaseUrl),
 				strings.Contains(update.Message.Text, publisher.YoutubeBaseUrl),
@@ -248,4 +239,18 @@ func (rcv *InstaBotService) StartPool() error {
 
 	logrus.Printf("Channel is closed")
 	return nil
+}
+
+// loaderEnabled reports whether media downloading is enabled in the chat and
+// records the "<route>_disabled" metric when it is not.
+func (rcv *InstaBotService) loaderEnabled(update tgbotapi.Update, route string) bool {
+	enabled, err := rcv.storage.IsChatLoaderEnabled(update.Message.Chat.ID)
+	if err != nil {
+		rcv.log.WithError(err).Error("IsChatLoaderEnabled")
+	}
+	if !enabled {
+		metrics.IncRoute(route + "_disabled")
+		rcv.log.Infof("Ignore %s url: %s due to loader disabled", route, update.Message.Text)
+	}
+	return enabled
 }

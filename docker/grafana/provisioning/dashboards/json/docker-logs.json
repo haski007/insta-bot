@@ -36,11 +36,11 @@
             "type": "loki",
             "uid": "loki"
           },
-          "expr": "{project=\"insta-bot\"}",
+          "expr": "{project=~\"$project\"}",
           "refId": "A"
         }
       ],
-      "title": "insta-bot logs",
+      "title": "$project logs",
       "type": "logs"
     }
   ],
@@ -48,7 +48,30 @@
   "schemaVersion": 39,
   "tags": ["logs", "docker"],
   "templating": {
-    "list": []
+    "list": [
+      {
+        "allValue": ".+",
+        "current": {
+          "selected": true,
+          "text": "insta-bot",
+          "value": "insta-bot"
+        },
+        "datasource": {
+          "type": "loki",
+          "uid": "loki"
+        },
+        "definition": "label_values(project)",
+        "includeAll": true,
+        "label": "project",
+        "name": "project",
+        "options": [],
+        "query": "label_values(project)",
+        "refresh": 2,
+        "regex": "",
+        "sort": 1,
+        "type": "query"
+      }
+    ]
   },
   "time": {
     "from": "now-1h",
@@ -58,5 +81,5 @@
   "timezone": "browser",
   "title": "Docker Logs",
   "uid": "docker-logs",
-  "version": 1
+  "version": 2
 }

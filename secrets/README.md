@@ -55,3 +55,26 @@ scp session_2.json user@vps:~/projects/insta-bot/secrets/session_2.json
 ```
 
 Startup logs report the validity of every configured account; the service only refuses to start if **none** of them have a usable session.
+
+# YouTube cookies (for Shorts)
+
+YouTube answers `Sign in to confirm you're not a bot` to VPS/datacenter IPs. yt-dlp needs cookies from a logged-in browser (use a throwaway Google account — it can get flagged):
+
+1. Install a cookies.txt exporter extension (e.g. "Get cookies.txt LOCALLY"), open youtube.com in a **private window**, log in, export cookies for `youtube.com`, then close the private window without logging out (so the session isn't rotated).
+2. Copy the file here as `youtube_cookies.txt` (Netscape format):
+
+```bash
+scp youtube_cookies.txt user@vps:~/projects/insta-bot/secrets/youtube_cookies.txt
+```
+
+The file is read on every request, so no restart is needed when you replace it. Optional `YTDLP_PROXY` in `.env` routes yt-dlp through a proxy (a residential IP may work without cookies). Override the path with `YTDLP_COOKIES_FILE`.
+
+# Facebook cookies (for age-restricted videos)
+
+Facebook shows 18+ reels/videos only to logged-in users; without cookies yt-dlp fails with `This video is age-restricted and requires authentication`. Export cookies for `facebook.com` the same way as for YouTube (a throwaway account is safer) and put them here as `facebook_cookies.txt`:
+
+```bash
+scp facebook_cookies.txt user@vps:~/projects/insta-bot/secrets/facebook_cookies.txt
+```
+
+Read on every request, no restart needed. Override the path with `FACEBOOK_COOKIES_FILE`. Public Facebook videos work without it.

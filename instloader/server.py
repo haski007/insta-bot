@@ -1,4 +1,12 @@
 from fastapi import FastAPI, Query, HTTPException
+from fastapi.responses import FileResponse
+from starlette.background import BackgroundTask
+from urllib.parse import quote
+from .social import (
+    download_video,
+    get_threads_post,
+    VideoDownloadError,
+)
 from .downloader import (
     get_post_info,
     get_story_info,
@@ -9,7 +17,9 @@ from .downloader import (
 )
 import logging
 import os
+import shutil
 import sys
+import tempfile
 
 # Emit via Uvicorn's logger so messages appear under its configured handlers
 logger = logging.getLogger("uvicorn.error")
@@ -112,3 +122,39 @@ def story(
     if isinstance(result, dict) and result.get("error"):
         _raise_from_result(result)
     return result
+
+
+@app.get("/threads")
+def threads(url: str = Query(..., description="Threads post or /share/ URL")):
+    try:
+        return get_threads_post(url)
+    except Exception as e:
+        logger.error(f"Threads fetch failed for {url}: {e}")
+        raise HTTPException(status_code=502, detail=str(e))
+
+
+@app.get("/video")
+def video(
+    url: str = Query(..., description="Any yt-dlp supported video URL (YouTube, Facebook, ...)"),
+    max_height: int = Query(720, ge=144, le=2160),
+):
+    workdir = tempfile.mkdtemp(prefix="ytdlp-")
+    try:
+        result = download_video(url, max_height, workdir)
+    except VideoDownloadError as e:
+        shutil.rmtree(workdir, ignore_errors=True)
+        logger.error(f"yt-dlp failed for {url}: {e}")
+        raise HTTPException(status_code=502, detail=str(e))
+    except Exception:
+        shutil.rmtree(workdir, ignore_errors=True)
+        raise
+    return FileResponse(
+        result["path"],
+        media_type="video/mp4",
+        headers={
+            "X-Video-Title": quote(result["title"][:500]),
+            # Kept under Telegram's 4096-char message limit and sane header sizes.
+            "X-Video-Description": quote(result["description"][:4000]),
+        },
+        background=BackgroundTask(shutil.rmtree, workdir, ignore_errors=True),
+    )

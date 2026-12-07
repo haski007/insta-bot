@@ -59,6 +59,11 @@ restart-bot: ## rebuild & restart bot only
 restart-instloader: ## rebuild & restart instloader only
 	$(COMPOSE) up -d --build --force-recreate instloader
 
+.PHONY: restart-instloader-fresh
+restart-instloader-fresh: ## rebuild instloader without cache (updates yt-dlp) & restart
+	$(COMPOSE) build --no-cache instloader
+	$(COMPOSE) up -d --force-recreate instloader
+
 restart-grafana: ## recreate grafana (dashboards/provisioning)
 	$(COMPOSE) up -d --force-recreate grafana
 

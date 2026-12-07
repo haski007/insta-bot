@@ -9,6 +9,7 @@ import (
 	"regexp"
 	"strings"
 	"time"
+	"unicode/utf16"
 
 	"github.com/haski007/insta-bot/internal/metrics"
 
@@ -94,8 +95,8 @@ func mediaDownloadSource(rawURL string) string {
 		return "tiktok"
 	case strings.Contains(host, "instagram") || strings.Contains(host, "cdninstagram") || strings.Contains(host, "fbcdn"):
 		return "instagram"
-	case strings.Contains(host, "youtube") || strings.Contains(host, "youtu.be") || strings.Contains(host, "savenow.to") || strings.Contains(host, "googlevideo"):
-		return "youtube"
+	case strings.Contains(host, "twimg"):
+		return "twitter"
 	default:
 		return "other"
 	}
@@ -117,8 +118,6 @@ func downloadMediaBytesUnmetered(rawURL string) ([]byte, error) {
 	switch {
 	case strings.Contains(rawURL, "tikwm.com"):
 		req.Header.Set("Referer", "https://www.tikwm.com/")
-	case strings.Contains(rawURL, "savenow.to"):
-		req.Header.Set("Referer", "https://p.savenow.to/")
 	}
 
 	resp, err := mediaHTTPClient.Do(req)
@@ -139,6 +138,58 @@ func downloadMediaBytesUnmetered(rawURL string) ([]byte, error) {
 		return nil, fmt.Errorf("file exceeds telegram bot limit")
 	}
 	return body, nil
+}
+
+// Telegram counts these limits in UTF-16 code units.
+const (
+	telegramCaptionLimit = 1024
+	telegramMessageLimit = 4096
+)
+
+func utf16Len(s string) int {
+	n := 0
+	for _, r := range s {
+		n += utf16.RuneLen(r)
+	}
+	return n
+}
+
+func truncateUTF16(s string, limit int) string {
+	if utf16Len(s) <= limit {
+		return s
+	}
+	n := 0
+	for i, r := range s {
+		n += utf16.RuneLen(r)
+		if n > limit-1 {
+			return s[:i] + "…"
+		}
+	}
+	return s
+}
+
+// sendPostWithText replies with the post media and its text: as the caption
+// when it fits, otherwise as a separate message. Text-only posts get just the text.
+func (rcv *InstaBotService) sendPostWithText(chatID int64, messageID int, items []instloader.MediaItem, text string) error {
+	text = strings.TrimSpace(text)
+	if len(items) == 0 {
+		if text == "" {
+			return nil
+		}
+		return rcv.ReplyPlain(chatID, messageID, truncateUTF16(text, telegramMessageLimit))
+	}
+
+	caption := ""
+	if utf16Len(text) <= telegramCaptionLimit {
+		caption = text
+	}
+	if err := rcv.sendMediaItems(chatID, messageID, items, caption); err != nil {
+		return err
+	}
+	if caption == "" && text != "" {
+		return rcv.ReplyPlain(chatID, messageID, truncateUTF16(text, telegramMessageLimit))
+	}
+	return nil
 }
 
 // truncateCaption truncates caption to fit within character limit

@@ -18,7 +18,7 @@ import (
 	"github.com/haski007/insta-bot/internal/clients/instloader"
 	"github.com/haski007/insta-bot/internal/clients/openrouter"
 	"github.com/haski007/insta-bot/internal/clients/tiktokapi"
-	"github.com/haski007/insta-bot/internal/clients/youtube"
+	"github.com/haski007/insta-bot/internal/clients/twitter"
 	"github.com/haski007/insta-bot/pkg/graceful"
 	"github.com/haski007/insta-bot/pkg/run"
 	"github.com/prometheus/client_golang/prometheus/promhttp"
@@ -155,7 +155,8 @@ func Run(ctx context.Context, args run.Args) error {
 		chUpdates,
 		cfg.CaptionCharsLimit,
 		tiktokapi.New(),
-		youtube.New(cfg.MaxQuality),
+		twitter.New(),
+		cfg.MaxQuality,
 		redisStorage,
 		nil,
 		chatGptSrv,

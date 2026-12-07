@@ -6,3 +6,11 @@ scrape_configs:
   - job_name: insta-bot
     static_configs:
       - targets: ["bot:9091"]
+
+  - job_name: you-are-sea-landing
+    static_configs:
+      - targets: ["you-are-sea-landing:9091"]
+
+  - job_name: reelsmith
+    static_configs:
+      - targets: ["reelsmith-api:9091"]

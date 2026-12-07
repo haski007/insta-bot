@@ -80,28 +80,33 @@ func (rcv *InstaBotService) msgTikTokTrigger(update tgbotapi.Update) {
 	}
 
 	rcv.log.Infof("[msgTikTokTrigger] sending tiktok @%s id=%s (%d item(s))", media.Author, media.ID, len(items))
-	if err := rcv.sendTikTokMedia(chatID, messageID, items); err != nil {
+	if err := rcv.sendMediaItems(chatID, messageID, items, ""); err != nil {
 		rcv.log.WithError(err).Error("[msgTikTokTrigger] send media")
 		rcv.SendError(chatID, ErrInternalServerError)
 	}
 }
 
-func (rcv *InstaBotService) sendTikTokMedia(chatID int64, messageID int, items []instloader.MediaItem) error {
+// sendMediaItems sends items as photos/videos/albums; caption goes on the first item.
+func (rcv *InstaBotService) sendMediaItems(chatID int64, messageID int, items []instloader.MediaItem, caption string) error {
 	for start := 0; start < len(items); start += telegramAlbumMax {
 		end := start + telegramAlbumMax
 		if end > len(items) {
 			end = len(items)
 		}
 		chunk := items[start:end]
+		chunkCaption := ""
+		if start == 0 {
+			chunkCaption = caption
+		}
 
 		if len(chunk) == 1 {
-			if err := rcv.sendSingleTikTokItem(chatID, messageID, chunk[0]); err != nil {
+			if err := rcv.sendSingleMediaItem(chatID, messageID, chunk[0], chunkCaption); err != nil {
 				return err
 			}
 			continue
 		}
 
-		media, err := buildAlbumInputMedia(chunk, "")
+		media, err := buildAlbumInputMedia(chunk, chunkCaption)
 		if err != nil {
 			return fmt.Errorf("build album: %w", err)
 		}
@@ -114,7 +119,7 @@ func (rcv *InstaBotService) sendTikTokMedia(chatID int64, messageID int, items [
 	return nil
 }
 
-func (rcv *InstaBotService) sendSingleTikTokItem(chatID int64, messageID int, item instloader.MediaItem) error {
+func (rcv *InstaBotService) sendSingleMediaItem(chatID int64, messageID int, item instloader.MediaItem, caption string) error {
 	if item.IsVideo && item.VideoURL != "" {
 		videoFile, err := downloadVideo(item.VideoURL)
 		if err != nil {
@@ -123,11 +128,12 @@ func (rcv *InstaBotService) sendSingleTikTokItem(chatID int64, messageID int, it
 		videoConfig := tgbotapi.NewVideo(chatID, videoFile)
 		videoConfig.ReplyToMessageID = messageID
 		videoConfig.SupportsStreaming = true
-		return rcv.ReplyVideo(chatID, messageID, videoConfig, "")
+		videoConfig.Caption = caption
+		return rcv.ReplyVideo(chatID, messageID, videoConfig, caption)
 	}
 
 	if item.URL == "" {
-		return fmt.Errorf("tiktok item has no url")
+		return fmt.Errorf("media item has no url")
 	}
 	imageFile, err := downloadImage(item.URL)
 	if err != nil {
@@ -135,6 +141,7 @@ func (rcv *InstaBotService) sendSingleTikTokItem(chatID int64, messageID int, it
 	}
 	photoConfig := tgbotapi.NewPhoto(chatID, imageFile)
 	photoConfig.ReplyToMessageID = messageID
+	photoConfig.Caption = caption
 	if _, err := rcv.sendAPI(photoConfig); err != nil {
 		return fmt.Errorf("send photo: %w", err)
 	}

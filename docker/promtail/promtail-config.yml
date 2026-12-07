@@ -23,3 +23,8 @@ scrape_configs:
         target_label: service
       - source_labels: ["__meta_docker_container_label_com_docker_compose_project"]
         target_label: project
+    pipeline_stages:
+      # never ship Telegram bot tokens to Loki (they appear in Go http error URLs)
+      - replace:
+          expression: "bot(\\d{8,10}:[A-Za-z0-9_-]{30,})"
+          replace: "<redacted-bot-token>"

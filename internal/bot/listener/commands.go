@@ -54,19 +54,36 @@ var creatorCommands = []tgbotapi.BotCommand{
 	{Command: "test", Description: "Тестовий інвойс"},
 }
 
-// RegisterCommands publishes the command hints shown in Telegram's "/" menu:
-// public commands everywhere, plus creator-only ones in the creator's private chat.
-func (rcv *InstaBotService) RegisterCommands() error {
-	if _, err := rcv.bot.Request(tgbotapi.NewSetMyCommands(publicCommands...)); err != nil {
-		return fmt.Errorf("set default commands: %w", err)
-	}
-
+// allCommands is the menu shown in every chat. Telegram has no scope for
+// "this user in every chat", so creator-only commands have to live in the
+// shared menu for their hints to show up in groups. Handlers still reject
+// anyone who is not the creator.
+func allCommands() []tgbotapi.BotCommand {
 	all := make([]tgbotapi.BotCommand, 0, len(publicCommands)+len(creatorCommands))
 	all = append(all, publicCommands...)
 	all = append(all, creatorCommands...)
-	scope := tgbotapi.NewBotCommandScopeChat(rcv.creatorID)
-	if _, err := rcv.bot.Request(tgbotapi.NewSetMyCommandsWithScope(scope, all...)); err != nil {
-		return fmt.Errorf("set creator commands: %w", err)
+	return all
+}
+
+// RegisterCommands publishes the command hints shown in Telegram's "/" menu.
+// The narrowest scope that has a list wins, so the same full list is set on
+// the default scope and on the group, private, and creator-chat scopes.
+func (rcv *InstaBotService) RegisterCommands() error {
+	commands := allCommands()
+	scopes := []struct {
+		name   string
+		config tgbotapi.SetMyCommandsConfig
+	}{
+		{name: "default", config: tgbotapi.NewSetMyCommands(commands...)},
+		{name: "all private chats", config: tgbotapi.NewSetMyCommandsWithScope(tgbotapi.NewBotCommandScopeAllPrivateChats(), commands...)},
+		{name: "all group chats", config: tgbotapi.NewSetMyCommandsWithScope(tgbotapi.NewBotCommandScopeAllGroupChats(), commands...)},
+		{name: "all chat administrators", config: tgbotapi.NewSetMyCommandsWithScope(tgbotapi.NewBotCommandScopeAllChatAdministrators(), commands...)},
+		{name: "creator chat", config: tgbotapi.NewSetMyCommandsWithScope(tgbotapi.NewBotCommandScopeChat(rcv.creatorID), commands...)},
+	}
+	for _, scope := range scopes {
+		if _, err := rcv.bot.Request(scope.config); err != nil {
+			return fmt.Errorf("set %s commands: %w", scope.name, err)
+		}
 	}
 	return nil
 }

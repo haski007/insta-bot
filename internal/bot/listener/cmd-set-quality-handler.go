@@ -31,10 +31,11 @@ func (rcv *InstaBotService) cmdSetQualityHandler(update tgbotapi.Update) {
 
 	if quality < 144 {
 		rcv.SendError(chatID, "quality cannot be less than 144")
+		return
 	}
 
-	rcv.youtubeApi.SetMaxQuality(quality)
-	rcv.log.WithField("new_max_quality", rcv.youtubeApi.GetMaxQuality()).Println("Set new max quality value")
+	rcv.videoMaxHeight.Store(int64(quality))
+	rcv.log.WithField("new_max_quality", quality).Println("Set new max quality value")
 
 	if err := rcv.SendMessage(chatID, "New quality value has been set"+emoji.Check); err != nil {
 		logrus.WithError(err).Println("[cmdTestHandler] send message to chat")

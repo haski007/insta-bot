@@ -150,22 +150,27 @@ func ObserveAnglicismHandler(outcome string, start time.Time) {
 	anglicismHandlerDuration.WithLabelValues(outcome).Observe(time.Since(start).Seconds())
 }
 
-	// Pre-create rarely-hit series at zero. Without this a series is born at its first
-	// observation, and increase()/rate() can't count that first sample — so low-traffic
-	// paths (TikTok, stories, YouTube Shorts) never show up on dashboards.
+// Pre-create rarely-hit series at zero. Without this a series is born at its first
+// observation, and increase()/rate() can't count that first sample — so low-traffic
+// paths (TikTok, stories, YouTube Shorts) never show up on dashboards.
 func init() {
-	for _, route := range []string{"instagram", "stories", "tiktok", "youtube_shorts", "instagram_disabled", "tiktok_disabled", "youtube_shorts_disabled", "instagram_unsupported", "youtube_ignored"} {
+	loaders := []string{"instagram", "tiktok", "youtube_shorts", "twitter", "threads", "facebook"}
+	for _, route := range loaders {
+		messageRoutesTotal.WithLabelValues(route)
+		messageRoutesTotal.WithLabelValues(route + "_disabled")
+		messageHandlerDuration.WithLabelValues(route)
+	}
+	for _, route := range []string{"stories", "instagram_unsupported", "youtube_ignored"} {
 		messageRoutesTotal.WithLabelValues(route)
 	}
-	for _, kind := range []string{"instagram", "stories", "tiktok", "youtube_shorts"} {
-		messageHandlerDuration.WithLabelValues(kind)
-	}
+	messageHandlerDuration.WithLabelValues("stories")
 	for _, st := range []string{"ok", "error"} {
 		externalRequestDuration.WithLabelValues("tiktok", "get_media", st)
-		externalRequestDuration.WithLabelValues("youtube", "get_media", st)
-		externalRequestDuration.WithLabelValues("instloader", "post", st)
-		externalRequestDuration.WithLabelValues("instloader", "story", st)
-		for _, source := range []string{"tiktok", "instagram", "youtube", "other"} {
+		externalRequestDuration.WithLabelValues("twitter", "get_media", st)
+		for _, op := range []string{"post", "story", "threads", "video"} {
+			externalRequestDuration.WithLabelValues("instloader", op, st)
+		}
+		for _, source := range []string{"tiktok", "instagram", "youtube", "twitter", "facebook", "other"} {
 			mediaDownloadDuration.WithLabelValues(source, st)
 		}
 		for _, kind := range []string{"photo", "video", "media_group"} {

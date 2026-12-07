@@ -4,6 +4,7 @@ import (
 	"context"
 	"fmt"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	arcraiders "github.com/haski007/insta-bot/internal/clients/arc-raiders"
@@ -15,7 +16,7 @@ import (
 
 	"github.com/haski007/insta-bot/internal/clients/google"
 	"github.com/haski007/insta-bot/internal/clients/tiktokapi"
-	"github.com/haski007/insta-bot/internal/clients/youtube"
+	"github.com/haski007/insta-bot/internal/clients/twitter"
 	"github.com/haski007/insta-bot/internal/storage"
 	"github.com/sirupsen/logrus"
 
@@ -34,7 +35,7 @@ const (
 type InstaBotService struct {
 	bot              *tgbotapi.BotAPI
 	tiktokApi        *tiktokapi.TikTokClient
-	youtubeApi       *youtube.Client
+	twitterApi       *twitter.Client
 	instloaderApi    *instloader.Client
 	calendar         google.Calendar
 	updates          tgbotapi.UpdatesChannel
@@ -49,7 +50,9 @@ type InstaBotService struct {
 
 	creatorID         int64
 	captionCharsLimit int
-	log               logrus.FieldLogger
+	// Max video height requested from yt-dlp (YouTube Shorts, Facebook).
+	videoMaxHeight atomic.Int64
+	log            logrus.FieldLogger
 
 	ctx context.Context
 
@@ -65,7 +68,8 @@ func NewInstaBotService(
 	updatesChan tgbotapi.UpdatesChannel,
 	captionCharsLimit int,
 	tiktokApi *tiktokapi.TikTokClient,
-	youtubeApi *youtube.Client,
+	twitterApi *twitter.Client,
+	videoMaxHeight int,
 	storage storage.Storage,
 	calendarSrv google.Calendar,
 	gpt *chatgpt.Service,
@@ -75,7 +79,7 @@ func NewInstaBotService(
 	ukraineAnglicismMaxInputRunes int,
 	ukraineAnglicismDelivery string,
 ) *InstaBotService {
-	return &InstaBotService{
+	srv := &InstaBotService{
 		bot:                           botApi,
 		instloaderApi:                 instloaderApi,
 		creatorID:                     creatorID,
@@ -83,7 +87,7 @@ func NewInstaBotService(
 		ctx:                           ctx,
 		captionCharsLimit:             captionCharsLimit,
 		tiktokApi:                     tiktokApi,
-		youtubeApi:                    youtubeApi,
+		twitterApi:                    twitterApi,
 		storage:                       storage,
 		calendar:                      calendarSrv,
 		gpt:                           gpt,
@@ -93,6 +97,11 @@ func NewInstaBotService(
 		ukraineAnglicismMaxInputRunes: ukraineAnglicismMaxInputRunes,
 		ukraineAnglicismDelivery:      ukraineAnglicismDelivery,
 	}
+	if videoMaxHeight <= 0 {
+		videoMaxHeight = 720
+	}
+	srv.videoMaxHeight.Store(int64(videoMaxHeight))
+	return srv
 }
 
 func (rcv *InstaBotService) SetLogger(logger logrus.FieldLogger) *InstaBotService {

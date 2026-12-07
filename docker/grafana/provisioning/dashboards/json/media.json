@@ -25,24 +25,11 @@
         "defaults": { "unit": "short", "decimals": 0, "color": { "mode": "palette-classic" } },
         "overrides": []
       },
-      "gridPos": { "h": 5, "w": 8, "x": 8, "y": 0 },
+      "gridPos": { "h": 5, "w": 16, "x": 8, "y": 0 },
       "id": 2,
       "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "value_and_name" },
       "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum by (route) (increase(insta_bot_message_routes_total{route=~\"instagram|stories|tiktok|youtube_shorts|instagram_disabled|tiktok_disabled|youtube_shorts_disabled|instagram_unsupported|youtube_ignored\"}[$__range]))", "instant": true, "legendFormat": "{{route}}", "refId": "A" }],
       "title": "Media routes (period)",
-      "type": "stat"
-    },
-    {
-      "datasource": { "type": "prometheus", "uid": "prometheus" },
-      "fieldConfig": {
-        "defaults": { "unit": "percentunit", "decimals": 1, "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.05 }, { "color": "red", "value": 0.2 }] } },
-        "overrides": []
-      },
-      "gridPos": { "h": 5, "w": 8, "x": 16, "y": 0 },
-      "id": 3,
-      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "value_and_name" },
-      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum by (service) (increase(insta_bot_external_request_duration_seconds_count{service=~\"instloader|tiktok|youtube\", status=\"error\"}[$__range])) / sum by (service) (increase(insta_bot_external_request_duration_seconds_count{service=~\"instloader|tiktok|youtube\"}[$__range]))", "instant": true, "legendFormat": "{{service}}", "refId": "A" }],
-      "title": "Fetch error rate (period)",
       "type": "stat"
     },
     {
@@ -108,6 +95,19 @@
       ],
       "title": "Fetches and downloads by status",
       "type": "timeseries"
+    },
+    {
+      "datasource": { "type": "prometheus", "uid": "prometheus" },
+      "fieldConfig": {
+        "defaults": { "unit": "percentunit", "decimals": 1, "color": { "mode": "thresholds" }, "thresholds": { "mode": "absolute", "steps": [{ "color": "green", "value": null }, { "color": "orange", "value": 0.05 }, { "color": "red", "value": 0.2 }] } },
+        "overrides": []
+      },
+      "gridPos": { "h": 5, "w": 24, "x": 0, "y": 30 },
+      "id": 3,
+      "options": { "colorMode": "value", "graphMode": "none", "reduceOptions": { "calcs": ["lastNotNull"], "fields": "", "values": false }, "textMode": "value_and_name" },
+      "targets": [{ "datasource": { "type": "prometheus", "uid": "prometheus" }, "expr": "sum by (service) (increase(insta_bot_external_request_duration_seconds_count{service=~\"instloader|tiktok|youtube\", status=\"error\"}[$__range])) / sum by (service) (increase(insta_bot_external_request_duration_seconds_count{service=~\"instloader|tiktok|youtube\"}[$__range]))", "instant": true, "legendFormat": "{{service}}", "refId": "A" }],
+      "title": "Fetch error rate (period)",
+      "type": "stat"
     }
   ],
   "refresh": "30s",
