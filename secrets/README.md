@@ -1,5 +1,14 @@
 # Instagram session (optional)
 
+**Quickest refresh (Mac + Chrome):** log in at instagram.com in Chrome as the account, then
+
+```bash
+scripts/refresh_instagram_session.sh <username> root@<vps>   # SSH_OPTS="-i key" if needed
+```
+
+It picks the matching Chrome login, checks it can read a post, uploads `secrets/session[_N].json`
+and restarts instloader. Close the tab afterwards without logging out.
+
 **Automatic (often fails on VPS):** instloader tries password login with `.env` credentials. Instagram frequently blocks this with `Unexpected null login result` — use manual import below instead.
 
 **Recommended on VPS:** export session on your PC, then copy here:
