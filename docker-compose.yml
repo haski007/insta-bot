@@ -34,7 +34,7 @@ services:
       # Writable session in volume; optional read-only import from ./secrets/session.json
       - INSTAGRAM_SESSION_FILE=/data/session.json
     ports:
-      - "8003:8003"
+      - "127.0.0.1:8003:8003"
     volumes:
       # Session + runtime data (writable; login saves /data/session.json here)
       - instloader-data:/data

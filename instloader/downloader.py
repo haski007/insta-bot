@@ -734,6 +734,17 @@ def _fetch_via_web_api_mediaid(
     headers["X-IG-App-ID"] = IG_WEB_APP_ID
     headers.setdefault("Accept", "*/*")
     headers.setdefault("Referer", referer)
+    # Since ~2026-12-12 Instagram answers this endpoint with the HTML app shell
+    # (200 text/html) unless the request looks like the web app's own fetch():
+    # `Sec-Fetch-Site: same-origin` is the header it checks. The rest mirror a
+    # real browser XHR so the next tightening does not break us again.
+    headers["Sec-Fetch-Site"] = "same-origin"
+    headers["Sec-Fetch-Mode"] = "cors"
+    headers["Sec-Fetch-Dest"] = "empty"
+    headers["X-Requested-With"] = "XMLHttpRequest"
+    csrftoken = session.cookies.get("csrftoken")
+    if csrftoken:
+        headers["X-CSRFToken"] = csrftoken
 
     # Don't follow redirects: an unauthenticated/rejected session on this endpoint
     # causes Instagram to bounce between login/challenge redirects until requests'
@@ -746,6 +757,9 @@ def _fetch_via_web_api_mediaid(
         raise RuntimeError(f"web api redirected (likely login_required) -> {location!r}")
     if resp.status_code != 200:
         raise RuntimeError(_web_api_error_message(resp))
+    ctype = resp.headers.get("content-type", "")
+    if "json" not in ctype:
+        raise RuntimeError(f"web api returned {ctype or 'no content-type'} instead of JSON (request headers rejected?)")
 
     data = resp.json()
     items = data.get("items") or []
