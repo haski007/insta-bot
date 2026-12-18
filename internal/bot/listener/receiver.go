@@ -179,6 +179,8 @@ func (rcv *InstaBotService) StartPool() error {
 				}
 				igURL := exprFindURL.FindString(update.Message.Text)
 				switch {
+				case isInstagramShareURL(igURL):
+					rcv.goMessage("instagram_share", update, rcv.msgInstagramShareTrigger)
 				case strings.Contains(igURL, "/stories/"):
 					rcv.goMessage("stories", update, rcv.msgStoriesTrigger)
 				case strings.Contains(igURL, "/p/"), strings.Contains(igURL, "/reel/"):
