@@ -45,17 +45,23 @@ var exprInstagramShortcode = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
 // anything that cannot be a shortcode is rejected here, before it reaches
 // instloader and costs an Instagram request.
 func extractShortcode(rawURL string) (string, error) {
-	parsed, err := url.Parse(rawURL)
-	if err != nil {
-		return "", fmt.Errorf("invalid Instagram URL format: %w", err)
+	// Only the path matters. The query and the fragment can hold anything, and
+	// chat text leaves characters there that net/url refuses to parse.
+	path := rawURL
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		path = path[:i]
 	}
+	segments := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
 
-	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
-	for i := 0; i < len(segments)-1; i++ {
+	// The last marker wins, so a profile called "p" or "reel" does not hide
+	// the post: /reel/p/<code>/.
+	for i := len(segments) - 2; i >= 0; i-- {
 		if segments[i] != "p" && segments[i] != "reel" {
 			continue
 		}
-		shortcode := strings.TrimRight(segments[i+1], ".,)!?]>")
+		shortcode := strings.TrimRightFunc(segments[i+1], func(r rune) bool {
+			return !exprInstagramShortcode.MatchString(string(r))
+		})
 		if !exprInstagramShortcode.MatchString(shortcode) {
 			return "", fmt.Errorf("invalid Instagram shortcode %q", segments[i+1])
 		}
