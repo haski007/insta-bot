@@ -115,3 +115,22 @@ def test_workdir_orphaned_by_kill_is_removed_on_next_start(live_server, bench_tm
         assert status == 200 and len(body) == 1024
     finally:
         second.stop()
+
+
+def test_second_process_on_the_same_temp_dir_leaves_a_running_download_alone(live_server, bench_tmp):
+    """The startup sweep must only run when no other server process uses the temp dir
+    (a second worker, a reload): the first one's download is still in flight."""
+    s = live_server.raw("/video?url=stub%3A%2F%2Fok%2F%3Fsize%3D65536%26delay%3D2.0")
+    assert wait_until(lambda: len(workdirs(bench_tmp)) == 1 and tree_bytes(bench_tmp) == 65536)
+    second = BenchServer(bench_tmp, log_name="server2.log").start()
+    try:
+        assert len(workdirs(bench_tmp)) == 1 and tree_bytes(bench_tmp) == 65536
+        data = b""
+        while chunk := s.recv(65536):
+            data += chunk
+        assert data.startswith(b"HTTP/1.1 200"), data[:200]
+        assert len(data) > 65536
+    finally:
+        s.close()
+        second.stop()
+    assert wait_until(lambda: not workdirs(bench_tmp), timeout=5)

@@ -77,6 +77,7 @@ class Server:
             env=env, stdout=subprocess.PIPE, stderr=self.log, cwd=self.base)
         line = self.proc.stdout.readline().decode()
         if not line.startswith("PORT="):
+            self.proc.kill()
             raise SystemExit(f"server did not start: {line!r}")
         self.port = int(line.split("=")[1])
         self.ps = psutil.Process(self.proc.pid)
@@ -87,6 +88,7 @@ class Server:
             except OSError:
                 return False
         if not wait_until(ready, 20):
+            self.proc.kill()
             raise SystemExit("server not ready")
         return self
 
@@ -264,6 +266,16 @@ def main():
                                   ("fastapi", "starlette", "uvicorn", "anyio", "uvloop", "httptools", "psutil")),
         f"seed = {args.run}", f"file_bytes = {SMALL}",
     ] + [f"{k} = {v}" for k, v in out.items()]
+    problems = []
+    if out["jobs_succeeded"] < out["cycles"]:
+        problems.append(f"only {out['jobs_succeeded']} of {out['cycles']} jobs succeeded")
+    if out["after"]["workdirs"]:
+        problems.append(f"{out['after']['workdirs']} work directories left after the cycles")
+    if out["after_restart"]["workdirs"]:
+        problems.append(f"{out['after_restart']['workdirs']} work directories left after kill and restart")
+    if out["server_log_netguard_blocks"]:
+        problems.append("the server tried to reach the network")
+    lines.append("verdict = " + ("FAIL: " + "; ".join(problems) if problems else "ok"))
     print("\n".join(lines))
     if args.out_dir:
         os.makedirs(args.out_dir, exist_ok=True)
@@ -271,6 +283,8 @@ def main():
         with open(path, "w") as f:
             f.write("\n".join(lines) + "\n")
         print(f"-> {path}")
+    if problems:
+        raise SystemExit(1)
 
 
 if __name__ == "__main__":

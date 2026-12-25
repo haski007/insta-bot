@@ -34,6 +34,9 @@ sock = socket.socket(socket.AF_INET, socket.SOCK_STREAM)
 sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
 sock.bind(("127.0.0.1", 0))
 print(f"PORT={sock.getsockname()[1]}", flush=True)
+# Nobody reads the pipe after the port line; send the access log to the log file
+# (stderr) so a long run cannot block on a full pipe.
+os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
 
 # Same defaults as `uvicorn instloader.server:app` (loop/http = auto).
 uvicorn.Server(uvicorn.Config(app, log_level="info")).run(sockets=[sock])

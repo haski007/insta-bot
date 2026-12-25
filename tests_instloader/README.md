@@ -6,7 +6,7 @@ system temp directory that is removed afterwards. Nothing is written into the re
 
     scripts/test_instloader.sh                  # all tests (about 40 s)
     scripts/test_instloader.sh -m regression    # only the tests tied to fixes
-    scripts/test_instloader.sh --sim --run 1    # 100 /video cycles with interruptions, kill and restart
+    scripts/test_instloader.sh --sim --run 1    # 100 /video cycles with interruptions, kill and restart; exits 1 on a leak
 
 The first run creates `.venv-instloader-test` with the versions pinned in `requirements.txt`
 (this step needs PyPI); `INSTLOADER_TEST_VENV=<dir>` points at an existing virtualenv.

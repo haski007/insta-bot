@@ -326,10 +326,14 @@ class BenchServer:
             [sys.executable, os.path.join(HERE, "bench_server.py"), self.pkg_parent],
             env=env, stdout=subprocess.PIPE, stderr=self._log, cwd=os.path.dirname(self.tmp),
         )
-        line = self.proc.stdout.readline().decode()
-        assert line.startswith("PORT="), f"server did not start: {line!r} {self.log()[-2000:]}"
-        self.port = int(line.split("=", 1)[1])
-        assert wait_until(self._ready, timeout=20), f"server not ready: {self.log()[-2000:]}"
+        try:
+            line = self.proc.stdout.readline().decode()
+            assert line.startswith("PORT="), f"server did not start: {line!r} {self.log()[-2000:]}"
+            self.port = int(line.split("=", 1)[1])
+            assert wait_until(self._ready, timeout=20), f"server not ready: {self.log()[-2000:]}"
+        except BaseException:
+            self.kill()  # never leave the subprocess behind
+            raise
         return self
 
     def _ready(self):
