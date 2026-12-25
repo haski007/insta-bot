@@ -15,6 +15,7 @@ from .downloader import (
     describe_accounts,
     session_validation_error,
 )
+import glob
 import logging
 import os
 import shutil
@@ -46,6 +47,10 @@ app = FastAPI()
 @app.on_event("startup")
 async def startup_event():
     """Initialize Instaloader when the server starts"""
+    # A killed process (OOM, stop timeout) cannot clean its /video workdirs, and a
+    # restarted container still has them. Assumes one server process per temp dir.
+    for stale in glob.glob(os.path.join(tempfile.gettempdir(), "ytdlp-*")):
+        shutil.rmtree(stale, ignore_errors=True)
     try:
         logger.info("=== INSTALOADER STARTUP ===")
         logger.info("Initializing Instaloader...")
