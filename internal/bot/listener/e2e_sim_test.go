@@ -225,14 +225,16 @@ type simSnapshot struct {
 func takeSnapshot(w *stubWorld, tmp string) simSnapshot {
 	w.base.CloseIdleConnections()
 	var s simSnapshot
-	prev := -1
-	for i := 0; i < 50; i++ { // settle: closed connections unwind asynchronously
+	prev, same := -1, 0
+	for i := 0; i < 100 && same < 3; i++ { // settle: closed connections unwind asynchronously
 		time.Sleep(20 * time.Millisecond)
 		s.redisConns = int(w.rdb.PoolStats().TotalConns)
 		s.goroutines = runtime.NumGoroutine() - 2*s.redisConns
 		s.fds = countOpenFDs() - 2*s.redisConns
 		if s.goroutines+s.fds == prev {
-			break
+			same++
+		} else {
+			same = 0
 		}
 		prev = s.goroutines + s.fds
 	}

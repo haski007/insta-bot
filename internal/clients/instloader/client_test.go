@@ -11,6 +11,7 @@ import (
 	"net/url"
 	"strconv"
 	"strings"
+	"sync/atomic"
 	"testing"
 	"testing/synctest"
 	"time"
@@ -76,6 +77,7 @@ func TestGetPostInfo_TimesOut(t *testing.T) {
 		select {
 		case <-release:
 		case <-r.Context().Done():
+		case <-time.After(5 * time.Second): // without a client deadline: fail, do not hang
 		}
 	})
 	defer close(release)
@@ -160,26 +162,28 @@ func TestDownloadVideo(t *testing.T) {
 	})
 
 	t.Run("declared size over the limit is refused without reading the body", func(t *testing.T) {
-		var written int64
+		const total = maxVideoBytes + 1
+		var written atomic.Int64
 		c, _ := testClient(t, func(w http.ResponseWriter, r *http.Request) {
-			w.Header().Set("Content-Length", strconv.Itoa(maxVideoBytes+1))
+			w.Header().Set("Content-Length", strconv.Itoa(total))
 			w.WriteHeader(http.StatusOK)
 			chunk := make([]byte, 64*1024)
-			for written < maxVideoBytes+1 {
-				n, err := w.Write(chunk[:min(len(chunk), maxVideoBytes+1-int(written))])
-				written += int64(n)
+			for written.Load() < total {
+				n, err := w.Write(chunk[:min(len(chunk), total-int(written.Load()))])
+				written.Add(int64(n))
 				if err != nil {
 					return
 				}
 			}
 		})
-		start := time.Now()
 		_, err := c.DownloadVideo("https://example.test/big", 0)
 		if err == nil || !strings.Contains(err.Error(), "exceeds telegram bot limit") {
 			t.Fatalf("err=%v", err)
 		}
-		if elapsed := time.Since(start); elapsed > 2*time.Second {
-			t.Errorf("refusal took %s", elapsed)
+		// Read without the early refusal, the whole body has left the server by
+		// now; refused by its declared size, only socket buffers were filled.
+		if got := written.Load(); got > total/2 {
+			t.Errorf("server sent %d of %d bytes: the body was read before the refusal", got, total)
 		}
 	})
 }

@@ -452,8 +452,10 @@ func TestE2E_OversizedVideo_RefusedByDeclaredSize(t *testing.T) {
 	if got := w.tg.sentTo(chat)[0]; got.Method != "sendMessage" || !strings.Contains(got.Text, "@bigowner") {
 		t.Errorf("unexpected fallback: %+v", got)
 	}
-	if served := w.cdn.bytes.Load(); served > 1<<20 {
-		t.Errorf("cdn served %d bytes of an oversized file, want under 1 MiB", served)
+	// The stub counts what the kernel took from it, which includes socket
+	// buffers the bot never read; without the early refusal it is the whole file.
+	if served := w.cdn.bytes.Load(); served > oversizeBytes/2 {
+		t.Errorf("cdn served %d of %d bytes of an oversized file: the body was downloaded", served, oversizeBytes)
 	}
 }
 
@@ -486,8 +488,8 @@ func TestE2E_OversizedYtDlpVideo_RefusedByDeclaredSize(t *testing.T) {
 	if got := w.tg.sentTo(chat)[0]; !strings.Contains(got.Text, "Could not download this YouTube Short") {
 		t.Errorf("unexpected reply: %+v", got)
 	}
-	if served := w.loader.videoBytes.Load(); served > 1<<20 {
-		t.Errorf("instloader served %d bytes of an oversized video, want under 1 MiB", served)
+	if served := w.loader.videoBytes.Load(); served > oversizeBytes/2 {
+		t.Errorf("instloader served %d of %d bytes of an oversized video: the body was downloaded", served, oversizeBytes)
 	}
 }
 
