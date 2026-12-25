@@ -1,6 +1,7 @@
 package instloader
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -15,6 +16,21 @@ import (
 
 type Client struct {
 	BaseURL *url.URL
+	// InfoTimeout bounds one /media, /story or /threads call, response body
+	// included. Zero means DefaultInfoTimeout.
+	InfoTimeout time.Duration
+}
+
+// DefaultInfoTimeout is the same bound the /video client uses. instloader
+// answers within seconds when Instagram cooperates; without a bound a hung
+// instloader would keep the handler goroutine waiting forever.
+const DefaultInfoTimeout = 3 * time.Minute
+
+func (c *Client) infoTimeout() time.Duration {
+	if c.InfoTimeout > 0 {
+		return c.InfoTimeout
+	}
+	return DefaultInfoTimeout
 }
 
 func NewClient(baseURL *url.URL) *Client {
@@ -126,6 +142,12 @@ func (c *Client) DownloadVideo(rawURL string, maxHeight int) (video Video, err e
 	}
 	defer resp.Body.Close()
 
+	// instloader announces the file size, so an oversized video is refused
+	// before its 50 MB are pulled into memory.
+	if resp.StatusCode == http.StatusOK && resp.ContentLength > maxVideoBytes {
+		return Video{}, fmt.Errorf("video exceeds telegram bot limit")
+	}
+
 	body, err := io.ReadAll(io.LimitReader(resp.Body, maxVideoBytes+1))
 	if err != nil {
 		return Video{}, fmt.Errorf("read body: %w", err)
@@ -157,7 +179,10 @@ func (c *Client) getMediaInfo(reqURL url.URL) (info PostInfo, err error) {
 		metrics.ObserveExternal("instloader", instloaderOperation(reqURL), start, err)
 	}()
 
-	req, err := http.NewRequest(http.MethodGet, reqURL.String(), nil)
+	ctx, cancel := context.WithTimeout(context.Background(), c.infoTimeout())
+	defer cancel()
+
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, reqURL.String(), nil)
 	if err != nil {
 		return PostInfo{}, fmt.Errorf("create request: %w", err)
 	}

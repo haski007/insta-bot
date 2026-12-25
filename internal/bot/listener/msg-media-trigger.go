@@ -38,28 +38,30 @@ const (
 	reelSubstring = "/reel/"
 )
 
-// extractShortcode extracts the shortcode from Instagram URL
-func extractShortcode(url string) (string, error) {
-	// Remove query parameters
-	if idx := strings.Index(url, "?"); idx != -1 {
-		url = url[:idx]
+var exprInstagramShortcode = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// extractShortcode returns the shortcode that follows /p/ or /reel/ in an
+// Instagram URL. Punctuation glued to the link in chat text is dropped, and
+// anything that cannot be a shortcode is rejected here, before it reaches
+// instloader and costs an Instagram request.
+func extractShortcode(rawURL string) (string, error) {
+	parsed, err := url.Parse(rawURL)
+	if err != nil {
+		return "", fmt.Errorf("invalid Instagram URL format: %w", err)
 	}
 
-	// Remove trailing slash
-	url = strings.TrimSuffix(url, "/")
-
-	// Extract shortcode from /p/SHORTCODE or /reel/SHORTCODE
-	parts := strings.Split(url, "/")
-	if len(parts) < 2 {
-		return "", fmt.Errorf("invalid Instagram URL format")
+	segments := strings.Split(strings.Trim(parsed.Path, "/"), "/")
+	for i := 0; i < len(segments)-1; i++ {
+		if segments[i] != "p" && segments[i] != "reel" {
+			continue
+		}
+		shortcode := strings.TrimRight(segments[i+1], ".,)!?]>")
+		if !exprInstagramShortcode.MatchString(shortcode) {
+			return "", fmt.Errorf("invalid Instagram shortcode %q", segments[i+1])
+		}
+		return shortcode, nil
 	}
-
-	shortcode := parts[len(parts)-1]
-	if shortcode == "" {
-		return "", fmt.Errorf("no shortcode found in URL")
-	}
-
-	return shortcode, nil
+	return "", fmt.Errorf("no shortcode found in URL")
 }
 
 func downloadVideo(videoURL string) (tgbotapi.FileBytes, error) {
@@ -128,6 +130,10 @@ func downloadMediaBytesUnmetered(rawURL string) ([]byte, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("http %d", resp.StatusCode)
+	}
+	// A declared size over the limit is refused before the body is read.
+	if resp.ContentLength > 50*1024*1024 {
+		return nil, fmt.Errorf("file exceeds telegram bot limit")
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 50*1024*1024+1))
