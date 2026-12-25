@@ -84,24 +84,92 @@ type composeFile struct {
 	Services map[string]composeService `yaml:"services"`
 }
 
+// Fields that compose accepts in a short (string) and a long (mapping) form
+// are kept untyped and read through the helpers below.
 type composeService struct {
-	Build *struct {
-		Context    string `yaml:"context"`
-		Dockerfile string `yaml:"dockerfile"`
-	} `yaml:"build"`
-	DependsOn   any      `yaml:"depends_on"`
-	Environment any      `yaml:"environment"`
-	Ports       []string `yaml:"ports"`
-	Volumes     []string `yaml:"volumes"`
-	Restart     string   `yaml:"restart"`
-	Logging     any      `yaml:"logging"`
+	Build       any    `yaml:"build"`
+	DependsOn   any    `yaml:"depends_on"`
+	Environment any    `yaml:"environment"`
+	Ports       []any  `yaml:"ports"`
+	Volumes     []any  `yaml:"volumes"`
+	Restart     string `yaml:"restart"`
+	Logging     any    `yaml:"logging"`
+}
+
+// buildDockerfile returns the Dockerfile a service is built from, "" when the
+// service uses a ready image.
+func buildDockerfile(v any) string {
+	switch t := v.(type) {
+	case string:
+		return path.Join(t, "Dockerfile")
+	case map[string]any:
+		context, dockerfile := ".", "Dockerfile"
+		if c, ok := t["context"].(string); ok && c != "" {
+			context = c
+		}
+		if d, ok := t["dockerfile"].(string); ok && d != "" {
+			dockerfile = d
+		}
+		return path.Join(context, dockerfile)
+	}
+	return ""
+}
+
+// portSpec splits a port mapping into the host address it is published on
+// ("" = every interface) and the container port.
+func portSpec(v any) (hostIP, target, text string) {
+	switch t := v.(type) {
+	case map[string]any:
+		return fmt.Sprint(orEmpty(t["host_ip"])), fmt.Sprint(orEmpty(t["target"])), fmt.Sprint(t)
+	default:
+		text = fmt.Sprint(v)
+		spec, _, _ := strings.Cut(text, "/") // drop /tcp, /udp
+		parts := strings.Split(spec, ":")
+		target = parts[len(parts)-1]
+		if len(parts) == 3 {
+			hostIP = parts[0]
+		}
+		return hostIP, target, text
+	}
+}
+
+// volumeSource returns the host side of a mount ("" for an anonymous volume).
+func volumeSource(v any) string {
+	switch t := v.(type) {
+	case map[string]any:
+		return fmt.Sprint(orEmpty(t["source"]))
+	default:
+		src, _, found := strings.Cut(fmt.Sprint(v), ":")
+		if !found {
+			return ""
+		}
+		return src
+	}
+}
+
+func orEmpty(v any) any {
+	if v == nil {
+		return ""
+	}
+	return v
+}
+
+// runtimeEnv are variables read by the Go runtime, libc or the HTTP stack
+// rather than by the bot's own configuration.
+var runtimeEnv = map[string]bool{
+	"TZ": true, "LANG": true, "LC_ALL": true, "GOMAXPROCS": true, "GOMEMLIMIT": true, "GOGC": true,
+	"GODEBUG": true, "HTTP_PROXY": true, "HTTPS_PROXY": true, "NO_PROXY": true,
+	"SSL_CERT_FILE": true, "SSL_CERT_DIR": true,
 }
 
 var (
 	reSecretRef   = regexp.MustCompile(`\$\{\{\s*secrets\.([A-Za-z0-9_]+)\s*\}\}`)
 	reVarRef      = regexp.MustCompile(`\$\{\{\s*vars\.([A-Za-z0-9_]+)\s*\}\}`)
 	reFullSHA     = regexp.MustCompile(`@[0-9a-f]{40}$`)
-	reGitBranch   = regexp.MustCompile(`(?m)^\s*git\s+(?:fetch\s+origin|checkout|reset\s+--hard\s+origin/)\s*([A-Za-z0-9._/-]+)\s*$`)
+	reGitBranch   = regexp.MustCompile(`(?m)^\s*git\s+(?:(?:fetch|pull)(?:\s+-\S+)*\s+origin|checkout|reset\s+--hard\s+origin/)\s*([A-Za-z0-9._/-]+)\s*$`)
+	reCdDeploy    = regexp.MustCompile(`(?m)^\s*cd\s+.*DEPLOY_PATH`)
+	reComposeUp   = regexp.MustCompile(`(?m)docker compose\b[^\n]*\bup\b[^\n]*--build`)
+	reGoTest      = regexp.MustCompile(`(?m)\bgo\s+test\b`)
 	reErrexit     = regexp.MustCompile(`(?m)^\s*set\s+-[a-z]*e`)
 	reMakeVar     = regexp.MustCompile(`(?m)^([A-Z_]+)\s*\??=\s*(.*)$`)
 	reMakeTarget  = regexp.MustCompile(`(?m)^([a-zA-Z0-9_-]+):`)
@@ -227,6 +295,9 @@ func checkWorkflow(fsys fs.FS, known facts, haveCompose bool, add func(severity,
 	used := map[string]bool{}
 	for _, m := range reSecretRef.FindAllStringSubmatch(text, -1) {
 		used[m[1]] = true
+		if m[1] == "GITHUB_TOKEN" { // provided by GitHub for every run
+			continue
+		}
 		if !contains(known.Secrets, m[1]) {
 			add(sevError, "workflow-unknown-secret", "workflow reads secrets.%s, which is not defined for the production environment", m[1])
 		}
@@ -275,12 +346,26 @@ func checkWorkflow(fsys fs.FS, known facts, haveCompose bool, add func(severity,
 	}
 
 	branches := wf.On.Push.Branches
-	if len(asList(deploy.Needs)) == 0 {
+	needs := asList(deploy.Needs)
+	if len(needs) == 0 {
 		add(sevError, "deploy-without-build", "job %q does not wait for the build/test job (needs:)", deployName)
+	} else {
+		tested := false
+		for _, name := range needs {
+			for _, step := range wf.Jobs[name].Steps {
+				if reGoTest.MatchString(step.Run) {
+					tested = true
+				}
+			}
+		}
+		if !tested {
+			add(sevError, "deploy-without-tests", "job %q waits for %v, none of which runs `go test`", deployName, needs)
+		}
 	}
 	guarded := false
 	for _, b := range branches {
-		if strings.Contains(deploy.If, "refs/heads/"+b) {
+		refName := regexp.MustCompile(`ref_name\s*==\s*['"]` + regexp.QuoteMeta(b) + `['"]`)
+		if strings.Contains(deploy.If, "refs/heads/"+b) || refName.MatchString(deploy.If) {
 			guarded = true
 		}
 	}
@@ -307,7 +392,7 @@ func checkWorkflow(fsys fs.FS, known facts, haveCompose bool, add func(severity,
 	if !reErrexit.MatchString(script) {
 		add(sevError, "deploy-script-no-errexit", "deploy script does not start with `set -e`: a failed step would not stop the deploy")
 	}
-	if !strings.Contains(script, `cd "${{ secrets.DEPLOY_PATH }}"`) {
+	if !reCdDeploy.MatchString(script) {
 		add(sevError, "deploy-script-path", "deploy script does not cd into secrets.DEPLOY_PATH")
 	}
 	gitBranches := map[string]bool{}
@@ -325,7 +410,7 @@ func checkWorkflow(fsys fs.FS, known facts, haveCompose bool, add func(severity,
 	if len(gitBranches) > 1 {
 		add(sevError, "deploy-script-branch-mismatch", "deploy script mixes branches: %v", asList(mapKeys(gitBranches)))
 	}
-	if haveCompose && !regexp.MustCompile(`docker compose up\b.*--build`).MatchString(script) {
+	if haveCompose && !reComposeUp.MatchString(script) {
 		add(sevError, "deploy-script-no-rebuild", "deploy script does not run `docker compose up … --build`, so images built from this repo would stay stale")
 	}
 }
@@ -349,8 +434,7 @@ func checkCompose(fsys fs.FS, compose composeFile, composeText string, add func(
 	var noRestart, noLogging []string
 	for _, name := range names {
 		svc := compose.Services[name]
-		if svc.Build != nil {
-			dockerfile := path.Join(svc.Build.Context, svc.Build.Dockerfile)
+		if dockerfile := buildDockerfile(svc.Build); dockerfile != "" {
 			if !exists(fsys, dockerfile) {
 				add(sevError, "compose-dockerfile-missing", "service %q builds from %s, which does not exist", name, dockerfile)
 			}
@@ -361,13 +445,17 @@ func checkCompose(fsys fs.FS, compose composeFile, composeText string, add func(
 			}
 		}
 		for _, port := range svc.Ports {
-			if !strings.HasPrefix(port, "127.0.0.1:") && !strings.HasPrefix(port, "localhost:") {
-				add(sevError, "compose-port-public", "service %q publishes %q on every interface of the server", name, port)
+			hostIP, _, text := portSpec(port)
+			if _, isMap := port.(map[string]any); !isMap && !strings.Contains(text, ":") {
+				continue // container port only: not published on a fixed host port
+			}
+			if hostIP != "127.0.0.1" && hostIP != "localhost" && hostIP != "::1" && hostIP != "[::1]" {
+				add(sevError, "compose-port-public", "service %q publishes %q on every interface of the server", name, text)
 			}
 		}
 		for _, vol := range svc.Volumes {
-			src, _, _ := strings.Cut(vol, ":")
-			if !strings.HasPrefix(src, "./") || src == hostProvidedMounts {
+			src := volumeSource(vol)
+			if !strings.HasPrefix(src, "./") || src == hostProvidedMounts || strings.HasPrefix(src, hostProvidedMounts+"/") {
 				continue // named volume, absolute host path, or created on the server
 			}
 			if !exists(fsys, src) {
@@ -402,11 +490,30 @@ func checkCompose(fsys fs.FS, compose composeFile, composeText string, add func(
 	}
 	if bot, ok := compose.Services[botService]; ok {
 		for key := range envKeys(bot.Environment) {
-			if !consumed[key] {
+			if !consumed[key] && !runtimeEnv[key] {
 				add(sevError, "compose-env-unknown", "compose sets %s for the bot, but the binary reads no such variable", key)
 			}
 		}
 	}
+	// The bot reaches redis by compose service name and container port.
+	if addr := envKeys(compose.Services[botService].Environment)["REDIS_ADDR"]; addr != "" {
+		host, port, _ := strings.Cut(addr, ":")
+		svc, ok := compose.Services[host]
+		if !ok {
+			add(sevError, "bot-redis-addr-mismatch", "the bot is given REDIS_ADDR=%s, but %q is not a compose service", addr, host)
+		} else if len(svc.Ports) > 0 {
+			match := false
+			for _, p := range svc.Ports {
+				if _, target, _ := portSpec(p); target == port {
+					match = true
+				}
+			}
+			if !match {
+				add(sevError, "bot-redis-addr-mismatch", "the bot is given REDIS_ADDR=%s, but service %q listens on another port (%v)", addr, host, svc.Ports)
+			}
+		}
+	}
+
 	// Variables compose interpolates from the server's .env for other
 	// services and the bot also needs under the same name.
 	for _, m := range reInterpolate.FindAllStringSubmatch(composeText, -1) {
@@ -471,7 +578,7 @@ func checkBuild(fsys fs.FS, compose composeFile, add func(severity, string, stri
 		if m := reDockerCMD.FindStringSubmatch(dockerText); m != nil && makeOK {
 			cmd := reQuoted.FindStringSubmatch(m[1])
 			built := expand("$(BINARY_PATH)$(BINARY_NAME)")
-			if cmd == nil || path.Clean(cmd[1]) != path.Clean(built) {
+			if cmd == nil || path.Base(cmd[1]) != path.Base(built) {
 				add(sevError, "dockerfile-binary-mismatch", "%s starts %s, but `make build` produces %s", botDockerfile, m[1], built)
 			}
 		}
@@ -515,8 +622,8 @@ func checkBuild(fsys fs.FS, compose composeFile, add func(severity, string, stri
 		}
 		if svc, ok := compose.Services[instloaderService]; ok && port != "" {
 			for _, p := range svc.Ports {
-				if !strings.HasSuffix(p, ":"+port) {
-					add(sevError, "instloader-port-mismatch", "compose maps %q but instloader listens on %s", p, port)
+				if _, target, text := portSpec(p); target != port {
+					add(sevError, "instloader-port-mismatch", "compose maps %q but instloader listens on %s", text, port)
 				}
 			}
 		}

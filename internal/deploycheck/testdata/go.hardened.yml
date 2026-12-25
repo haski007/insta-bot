@@ -1,4 +1,7 @@
 # PROPOSAL FOR REVIEW — not the active workflow (that is .github/workflows/go.yml).
+# To adopt it: create the SSH_HOST_FINGERPRINT secret in the production
+# environment, add its name to testdata/production-secret-names.txt, then copy
+# this file over the active workflow in the same commit.
 # Changes against it: host key pinning with a guard step, the SSH action pinned
 # to a commit, a deploy concurrency group, no deploy environment on the build
 # job, read-only token permissions, every action pinned to a commit, no git

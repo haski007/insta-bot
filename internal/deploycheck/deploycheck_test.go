@@ -59,24 +59,27 @@ func TestDeployConsistency(t *testing.T) {
 	}
 }
 
-// snapshot copies the files the check reads into memory so a test can break
-// exactly one thing.
+// snapshot loads the frozen copy of the deploy-path files (testdata/tree) into
+// memory so a test can break exactly one thing. The live repository files are
+// not used here: editing them must never make these tests fail.
 func snapshot(t *testing.T) fstest.MapFS {
 	t.Helper()
-	real := os.DirFS(repoRoot)
+	frozen := os.DirFS("testdata/tree")
 	out := fstest.MapFS{}
-	for _, name := range []string{
-		workflowPath, composePath, makefilePath, botDockerfile, instloaderDocker, configPath, mainPath,
-		prometheusPath, procfilePath, goModPath, instloaderAppPath,
-		"docker/loki/loki-config.yml", "docker/promtail/promtail-config.yml",
-	} {
-		b, err := fs.ReadFile(real, name)
+	err := fs.WalkDir(frozen, ".", func(name string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		b, err := fs.ReadFile(frozen, name)
 		if err != nil {
-			t.Fatalf("read %s: %v", name, err)
+			return err
 		}
 		out[name] = &fstest.MapFile{Data: b}
+		return nil
+	})
+	if err != nil {
+		t.Fatal(err)
 	}
-	out["docker/grafana/provisioning/placeholder"] = &fstest.MapFile{}
 	return out
 }
 
@@ -104,6 +107,18 @@ func TestCheckCatchesBreakage(t *testing.T) {
 		}},
 		{"deploy does not wait for tests", "deploy-without-build", func(t *testing.T, tree fstest.MapFS) {
 			replaceIn(t, tree, workflowPath, "    needs: build\n", "")
+		}},
+		{"test step removed from the build job", "deploy-without-tests", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, workflowPath, "      run: go test -v ./...\n", "      run: go vet ./...\n")
+		}},
+		{"deploy waits for a job that does not exist", "deploy-without-tests", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, workflowPath, "    needs: build\n", "    needs: lint\n")
+		}},
+		{"bot pointed at a redis host that is not a service", "bot-redis-addr-mismatch", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, composePath, "- REDIS_ADDR=redis:6379", "- REDIS_ADDR=reddis:6379")
+		}},
+		{"bot pointed at the wrong redis port", "bot-redis-addr-mismatch", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, composePath, "- REDIS_ADDR=redis:6379", "- REDIS_ADDR=redis:6380")
 		}},
 		{"deploy runs on pull requests", "deploy-branch-guard", func(t *testing.T, tree fstest.MapFS) {
 			replaceIn(t, tree, workflowPath, "    if: github.event_name == 'push' && github.ref == 'refs/heads/main'\n", "")
@@ -179,6 +194,57 @@ func TestCheckCatchesBreakage(t *testing.T) {
 	}
 }
 
+// Reasonable ways to write the same deploy path must not be reported as errors.
+func TestAcceptedEdits(t *testing.T) {
+	cases := []struct {
+		name string
+		edit func(t *testing.T, tree fstest.MapFS)
+	}{
+		{"runtime variable for the bot", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, composePath, "      - LOG_LEVEL=DEBUG\n", "      - LOG_LEVEL=DEBUG\n      - TZ=Europe/Kyiv\n")
+		}},
+		{"long port syntax", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, composePath, `      - "127.0.0.1:6381:6379"`,
+				"      - target: 6379\n        published: \"6381\"\n        host_ip: 127.0.0.1")
+		}},
+		{"long volume syntax", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, composePath, "      - redis-data:/data\n",
+				"      - type: volume\n        source: redis-data\n        target: /data\n")
+		}},
+		{"single file mounted from secrets", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, composePath, "      - ./secrets:/secrets:ro\n", "      - ./secrets/session.json:/secrets/session.json:ro\n")
+		}},
+		{"compose file named explicitly", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, workflowPath, "docker compose up -d --build", "docker compose -f docker-compose.yml up -d --build")
+		}},
+		{"deploy path passed through the environment", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, workflowPath, `cd "${{ secrets.DEPLOY_PATH }}"`, `cd "$DEPLOY_PATH"`)
+		}},
+		{"git pull instead of fetch and reset", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, workflowPath, "git fetch origin main", "git pull --ff-only origin main")
+		}},
+		{"branch guard written with ref_name", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, workflowPath, "github.ref == 'refs/heads/main'", "github.ref_name == 'main'")
+		}},
+		{"built-in token", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, workflowPath, "      run: go build -v ./...\n",
+				"      run: go build -v ./...\n      env:\n        GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}\n")
+		}},
+		{"binary copied to another path in the image", func(t *testing.T, tree fstest.MapFS) {
+			replaceIn(t, tree, botDockerfile, `CMD ["./build/insta-bot"]`, `CMD ["/usr/local/bin/insta-bot"]`)
+		}},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			tree := snapshot(t)
+			tc.edit(t, tree)
+			if errs := codes(check(tree, knownFacts(t)), sevError); len(errs) != 0 {
+				t.Errorf("a valid edit is reported as an error: %v", errs)
+			}
+		})
+	}
+}
+
 // The hardened workflow kept in testdata is the proposal for review: it must
 // pass with no errors and without the workflow advisories it is meant to close.
 func TestProposedWorkflowClosesAdvisories(t *testing.T) {
@@ -189,7 +255,9 @@ func TestProposedWorkflowClosesAdvisories(t *testing.T) {
 	tree := snapshot(t)
 	tree[workflowPath] = &fstest.MapFile{Data: proposed}
 	known := knownFacts(t)
-	known.Secrets = append(known.Secrets, "SSH_HOST_FINGERPRINT")
+	if !contains(known.Secrets, "SSH_HOST_FINGERPRINT") { // added to the names file when the proposal is adopted
+		known.Secrets = append(known.Secrets, "SSH_HOST_FINGERPRINT")
+	}
 
 	findings := check(tree, known)
 	if errs := codes(findings, sevError); len(errs) != 0 {
@@ -204,10 +272,11 @@ func TestProposedWorkflowClosesAdvisories(t *testing.T) {
 		}
 	}
 
-	current := check(snapshot(t), knownFacts(t))
+	// The frozen copy of today's workflow is what the proposal is measured against.
+	before := check(snapshot(t), knownFacts(t))
 	for _, code := range []string{"deploy-host-key-not-pinned", "deploy-action-not-sha-pinned"} {
-		if !has(current, sevAdvisory, code) {
-			t.Errorf("current workflow no longer raises %q: drop it from this test and from the proposal", code)
+		if !has(before, sevAdvisory, code) {
+			t.Errorf("the frozen workflow does not raise %q: the rule is broken", code)
 		}
 	}
 }
