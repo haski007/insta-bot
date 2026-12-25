@@ -15,6 +15,7 @@ from .downloader import (
     describe_accounts,
     session_validation_error,
 )
+import glob
 import logging
 import os
 import shutil
@@ -42,10 +43,46 @@ def _raise_from_result(result: dict):
 
 app = FastAPI()
 
+_workdir_lock = None  # the lock file stays open for as long as the process lives
+
+
+def _remove_orphaned_workdirs():
+    """Remove /video work directories left behind by a killed process.
+
+    A process killed during a download (OOM, stop timeout) cannot clean up, and
+    a restarted container still has the directory. Every server process holds a
+    shared lock on one file in the temp dir while it lives; the sweep runs only
+    when this process gets that lock exclusively, i.e. when no other server
+    process is using the temp dir. A second worker or a reloaded process
+    therefore never deletes a download that is still in flight.
+    """
+    global _workdir_lock
+    if _workdir_lock is not None:
+        _workdir_lock.close()
+        _workdir_lock = None
+    tmp = tempfile.gettempdir()
+    try:
+        import fcntl
+        lock = open(os.path.join(tmp, "instloader-video.lock"), "a")
+    except (ImportError, OSError):
+        return  # cannot tell whether the directories are in use: leave them
+    try:
+        fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+    except OSError:
+        fcntl.flock(lock, fcntl.LOCK_SH)
+        _workdir_lock = lock
+        return
+    for stale in glob.glob(os.path.join(tmp, "ytdlp-*")):
+        shutil.rmtree(stale, ignore_errors=True)
+    fcntl.flock(lock, fcntl.LOCK_SH)
+    _workdir_lock = lock
+
+
 # Initialize Instaloader on startup
 @app.on_event("startup")
 async def startup_event():
     """Initialize Instaloader when the server starts"""
+    _remove_orphaned_workdirs()
     try:
         logger.info("=== INSTALOADER STARTUP ===")
         logger.info("Initializing Instaloader...")

@@ -927,7 +927,7 @@ def get_story_info(media_id: str, username: str = "") -> dict:
     last_err = ""
     for loader in pool:
         result = _get_story_info_with_loader(loader, media_id, mediaid_int, username)
-        if not result.get("error"):
+        if "error" not in result:
             return result
         last_err = result["error"]
         attempts = result.pop("_attempts", None) or [last_err]
@@ -1203,11 +1203,13 @@ def get_post_info(shortcode: str):
     """Fetch a post/reel's media info, rotating across configured Instagram
     accounts (INSTAGRAM_USERNAME_2, ...) and failing over to the next account
     when one looks rate-limited/logged-out."""
+    if not shortcode or any(c not in _SHORTCODE_ALPHABET for c in shortcode):
+        return {"error": "invalid shortcode"}
     pool = _rotated_accounts()
     last_err = ""
     for loader in pool:
         result = _get_post_info_with_loader(loader, shortcode)
-        if not result.get("error"):
+        if "error" not in result:
             return result
         last_err = result["error"]
         attempts = result.pop("_attempts", None) or [last_err]

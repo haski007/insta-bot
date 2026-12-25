@@ -38,28 +38,36 @@ const (
 	reelSubstring = "/reel/"
 )
 
-// extractShortcode extracts the shortcode from Instagram URL
-func extractShortcode(url string) (string, error) {
-	// Remove query parameters
-	if idx := strings.Index(url, "?"); idx != -1 {
-		url = url[:idx]
+var exprInstagramShortcode = regexp.MustCompile(`^[A-Za-z0-9_-]+$`)
+
+// extractShortcode returns the shortcode that follows /p/ or /reel/ in an
+// Instagram URL. Punctuation glued to the link in chat text is dropped, and
+// anything that cannot be a shortcode is rejected here, before it reaches
+// instloader and costs an Instagram request.
+func extractShortcode(rawURL string) (string, error) {
+	// Only the path matters. The query and the fragment can hold anything, and
+	// chat text leaves characters there that net/url refuses to parse.
+	path := rawURL
+	if i := strings.IndexAny(path, "?#"); i >= 0 {
+		path = path[:i]
 	}
+	segments := strings.FieldsFunc(path, func(r rune) bool { return r == '/' })
 
-	// Remove trailing slash
-	url = strings.TrimSuffix(url, "/")
-
-	// Extract shortcode from /p/SHORTCODE or /reel/SHORTCODE
-	parts := strings.Split(url, "/")
-	if len(parts) < 2 {
-		return "", fmt.Errorf("invalid Instagram URL format")
+	// The last marker wins, so a profile called "p" or "reel" does not hide
+	// the post: /reel/p/<code>/.
+	for i := len(segments) - 2; i >= 0; i-- {
+		if segments[i] != "p" && segments[i] != "reel" {
+			continue
+		}
+		shortcode := strings.TrimRightFunc(segments[i+1], func(r rune) bool {
+			return !exprInstagramShortcode.MatchString(string(r))
+		})
+		if !exprInstagramShortcode.MatchString(shortcode) {
+			return "", fmt.Errorf("invalid Instagram shortcode %q", segments[i+1])
+		}
+		return shortcode, nil
 	}
-
-	shortcode := parts[len(parts)-1]
-	if shortcode == "" {
-		return "", fmt.Errorf("no shortcode found in URL")
-	}
-
-	return shortcode, nil
+	return "", fmt.Errorf("no shortcode found in URL")
 }
 
 func downloadVideo(videoURL string) (tgbotapi.FileBytes, error) {
@@ -128,6 +136,10 @@ func downloadMediaBytesUnmetered(rawURL string) ([]byte, error) {
 
 	if resp.StatusCode != http.StatusOK {
 		return nil, fmt.Errorf("http %d", resp.StatusCode)
+	}
+	// A declared size over the limit is refused before the body is read.
+	if resp.ContentLength > 50*1024*1024 {
+		return nil, fmt.Errorf("file exceeds telegram bot limit")
 	}
 
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 50*1024*1024+1))
@@ -397,7 +409,8 @@ func (rcv *InstaBotService) msgInstagramTrigger(update tgbotapi.Update) {
 	caption := ""
 	items := usableMediaItems(postInfo.MediaItems())
 	if len(items) == 0 {
-		rcv.log.Errorf("[msgInstagramTrigger] no media URL available for post %s", postInfo.Shortcode)
+		rcv.log.Errorf("[msgInstagramTrigger] no media URL available for post %s", shortcode)
+		rcv.SendError(chatID, ErrInternalServerError)
 		return
 	}
 
