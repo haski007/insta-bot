@@ -207,6 +207,24 @@ func TestE2E_SourceUnavailable(t *testing.T) {
 		}
 	})
 
+	// What instloader before the fix answered when its last attempt failed
+	// with an empty error text: status 200 and no media.
+	t.Run("instloader answers 200 without media", func(t *testing.T) {
+		w := newStubWorld(t)
+		const chat = int64(-100305)
+		w.loader.on("media:NoMedia1", loaderReply{Body: `{"error":"","_attempts":["PostChangedException"]}`})
+
+		w.text(chat, "erin", "https://www.instagram.com/reel/NoMedia1/")
+
+		eventually(t, stubWait, "error message", func() bool { return len(w.tg.sentTo(chat)) == 1 })
+		if got := w.tg.sentTo(chat)[0]; got.Method != "sendMessage" || !strings.Contains(got.Text, ErrInternalServerError) {
+			t.Errorf("unexpected reply: %+v", got)
+		}
+		if w.cdn.totalHits() != 0 {
+			t.Errorf("cdn must not be touched when there is nothing to download")
+		}
+	})
+
 	t.Run("cdn 404 falls back to post text", func(t *testing.T) {
 		w := newStubWorld(t)
 		const chat = int64(-100304)

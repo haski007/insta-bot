@@ -403,7 +403,8 @@ func (rcv *InstaBotService) msgInstagramTrigger(update tgbotapi.Update) {
 	caption := ""
 	items := usableMediaItems(postInfo.MediaItems())
 	if len(items) == 0 {
-		rcv.log.Errorf("[msgInstagramTrigger] no media URL available for post %s", postInfo.Shortcode)
+		rcv.log.Errorf("[msgInstagramTrigger] no media URL available for post %s", shortcode)
+		rcv.SendError(chatID, ErrInternalServerError)
 		return
 	}
 
