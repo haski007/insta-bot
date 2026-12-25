@@ -8,8 +8,6 @@ import (
 	"time"
 )
 
-const stubWait = 5 * time.Second
-
 func callsByMethod(calls []tgCall, method string) []tgCall {
 	var out []tgCall
 	for _, c := range calls {

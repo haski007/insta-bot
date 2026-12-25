@@ -46,6 +46,8 @@ import (
 const (
 	stubCreatorID    = int64(999000)
 	stubDefaultBytes = int64(64 * 1024)
+	// stubWait is how long a test waits for something the stubs should see.
+	stubWait = 5 * time.Second
 )
 
 var zeroChunk = make([]byte, 64*1024)
@@ -382,7 +384,8 @@ func (f *fakeInstloader) handle(w http.ResponseWriter, r *http.Request) {
 // --------------------------------------------------------------------- CDN
 
 // fakeCDN serves /v/<name>.mp4 and /i/<name>.jpg. Query parameters:
-// size=<bytes>, status=<http status>, nolen=1 (chunked, no Content-Length).
+// size=<bytes>, status=<http status>, nolen=1 (chunked, no Content-Length),
+// cut=<bytes> (drop the connection after that many body bytes).
 type fakeCDN struct {
 	srv   *httptest.Server
 	mu    sync.Mutex
@@ -429,6 +432,15 @@ func (f *fakeCDN) handle(w http.ResponseWriter, r *http.Request) {
 		if fl, ok := w.(http.Flusher); ok {
 			fl.Flush()
 		}
+	}
+	if s := q.Get("cut"); s != "" {
+		cut, _ := strconv.ParseInt(s, 10, 64)
+		n, _ := writePayload(w, name, cut)
+		f.bytes.Add(n)
+		if fl, ok := w.(http.Flusher); ok {
+			fl.Flush()
+		}
+		panic(http.ErrAbortHandler)
 	}
 	n, _ := writePayload(w, name, size)
 	f.bytes.Add(n)
@@ -527,6 +539,7 @@ type stubWorld struct {
 	loader   *fakeInstloader
 	cdn      *fakeCDN
 	guard    *guardTransport
+	base     *http.Transport
 	mr       *miniredis.Miniredis
 	rdb      *redis.Client
 	client   *instloader.Client
@@ -557,6 +570,7 @@ func newStubWorld(t *testing.T) *stubWorld {
 	w.nextMessage.Store(100)
 
 	base := &http.Transport{}
+	w.base = base
 	w.guard = &guardTransport{base: base, share: map[string]string{}}
 	origTransport := http.DefaultTransport
 	http.DefaultTransport = w.guard
